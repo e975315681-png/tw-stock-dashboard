@@ -1,21 +1,32 @@
+import io
 import math
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import quote
 
 import pandas as pd
 import requests
-import yfinance as yf
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
+try:
+    from curl_cffi import requests as cffi_requests
+except Exception:
+    cffi_requests = None
+
+try:
+    import yfinance as yf
+except Exception:
+    yf = None
+
 BASE_DIR = Path(__file__).resolve().parent
 
-app = FastAPI(title="TW Stock & TSMC Ecosystem API", version="1.1.0")
+app = FastAPI(title="TW Stock & TSMC Ecosystem API", version="2.0.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -25,13 +36,19 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# 選填：若有申請 FinMind 免費帳號，可在 Render 環境變數設定 FINMIND_TOKEN 提高額度
 FINMIND_TOKEN = os.getenv("FINMIND_TOKEN", "")
-
-# 簡易記憶體快取，減少對外部 API 的重複請求
 _CACHE: Dict[str, Dict[str, Any]] = {}
 
-# 常見台股中文名稱對照表（支援中文搜尋並讓診斷標題直接顯示中文名）
+BROWSER_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/131.0.0.0 Safari/537.36"
+    ),
+    "Accept": "application/json,text/plain,*/*",
+    "Accept-Language": "en-US,en;q=0.9,zh-TW;q=0.8",
+}
+
 TW_NAME_MAP: Dict[str, str] = {
     "2330": "台積電",
     "2317": "鴻海",
@@ -74,7 +91,6 @@ TW_NAME_MAP: Dict[str, str] = {
     "00922": "國泰台灣領袖50",
 }
 
-# 台股潛力股預設觀察池（涵蓋台積電生態系與主流 AI／半導體題材）
 POTENTIAL_WATCHLIST: List[Dict[str, str]] = [
     {"code": "2330", "ticker": "2330.TW", "name": "台積電", "theme": "晶圓代工"},
     {"code": "2317", "ticker": "2317.TW", "name": "鴻海", "theme": "AI 伺服器"},
@@ -102,6 +118,23 @@ POTENTIAL_WATCHLIST: List[Dict[str, str]] = [
     {"code": "2383", "ticker": "2383.TW", "name": "台光電", "theme": "AI 銅箔基板"},
 ]
 
+STOOQ_SYMBOL_MAP: Dict[str, str] = {
+    "^DJI": "^dji",
+    "^IXIC": "^ndq",
+    "^GSPC": "^spx",
+    "^TWII": "^twse",
+    "TWD=X": "usdtwd",
+    "TSM": "tsm.us",
+    "NVDA": "nvda.us",
+    "AAPL": "aapl.us",
+    "AMD": "amd.us",
+    "AVGO": "avgo.us",
+    "QCOM": "qcom.us",
+    "ASML": "asml.us",
+    "AMAT": "amat.us",
+    "LIN": "lin.us",
+}
+
 
 def get_cache(key: str, ttl_seconds: int) -> Optional[Any]:
     entry = _CACHE.get(key)
@@ -115,20 +148,27 @@ def set_cache(key: str, data: Any) -> Any:
     return data
 
 
-def safe_round(val: Any, digits: int = 2) -> Optional[float]:
+def safe_float(val: Any) -> Optional[float]:
     if val is None:
         return None
     try:
-        f = float(val)
+        s = str(val).strip().replace(",", "").replace("%", "").replace("+", "")
+        if s in ("", "-", "--", "X", "N/A", "nan", "None"):
+            return None
+        f = float(s)
         if math.isnan(f) or math.isinf(f):
             return None
-        return round(f, digits)
+        return f
     except (TypeError, ValueError):
         return None
 
 
+def safe_round(val: Any, digits: int = 2) -> Optional[float]:
+    f = safe_float(val)
+    return round(f, digits) if f is not None else None
+
+
 def normalize_symbol(raw_query: str) -> str:
-    """支援輸入代號或常見中文股名，轉為純代號"""
     q = raw_query.strip().upper().replace(".TW", "").replace(".TWO", "")
     for code, name in TW_NAME_MAP.items():
         if q == name.upper() or (len(q) >= 2 and q in name.upper()):
@@ -136,45 +176,358 @@ def normalize_symbol(raw_query: str) -> str:
     return q
 
 
-def fetch_quote(ticker: str) -> Dict[str, Any]:
-    """透過 yfinance 取得單一標的即時／最新收盤報價與漲跌幅"""
-    try:
-        t = yf.Ticker(ticker)
-        hist = t.history(period="5d")
-        if hist.empty:
-            return {"ticker": ticker, "price": None, "change": None, "change_pct": None, "volume": 0}
+def http_get(url: str, params: Optional[dict] = None, timeout: int = 10, use_cffi: bool = False):
+    """優先使用 curl_cffi 模擬 Chrome TLS 指紋避免雲端 IP 被 Yahoo 擋下"""
+    if use_cffi and cffi_requests is not None:
+        try:
+            return cffi_requests.get(
+                url,
+                params=params,
+                headers=BROWSER_HEADERS,
+                impersonate="chrome",
+                timeout=timeout,
+            )
+        except Exception:
+            pass
+    return requests.get(url, params=params, headers=BROWSER_HEADERS, timeout=timeout)
 
-        latest = hist.iloc[-1]
-        prev = hist.iloc[-2] if len(hist) >= 2 else latest
+
+# ==========================================
+# 資料源 1：Yahoo Finance v8 Chart API（直連＋Chrome TLS 模擬）
+# ==========================================
+def fetch_yahoo_chart(ticker: str, range_str: str = "10d") -> Tuple[Optional[pd.DataFrame], Dict[str, Any]]:
+    encoded = quote(ticker, safe="")
+    for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
+        url = f"https://{host}/v8/finance/chart/{encoded}"
+        try:
+            r = http_get(
+                url,
+                params={"range": range_str, "interval": "1d", "includePrePost": "false"},
+                timeout=10,
+                use_cffi=True,
+            )
+            if r.status_code != 200:
+                continue
+            payload = r.json()
+            results = (payload.get("chart") or {}).get("result")
+            if not results:
+                continue
+            res0 = results[0]
+            meta = res0.get("meta") or {}
+            timestamps = res0.get("timestamp") or []
+            quotes = ((res0.get("indicators") or {}).get("quote") or [{}])[0]
+
+            rows = []
+            closes = quotes.get("close") or []
+            highs = quotes.get("high") or []
+            lows = quotes.get("low") or []
+            opens = quotes.get("open") or []
+            vols = quotes.get("volume") or []
+
+            for i, ts in enumerate(timestamps):
+                c = closes[i] if i < len(closes) else None
+                if c is None:
+                    continue
+                rows.append(
+                    {
+                        "Date": datetime.fromtimestamp(ts).strftime("%Y-%m-%d"),
+                        "Open": opens[i] if i < len(opens) and opens[i] is not None else c,
+                        "High": highs[i] if i < len(highs) and highs[i] is not None else c,
+                        "Low": lows[i] if i < len(lows) and lows[i] is not None else c,
+                        "Close": float(c),
+                        "Volume": float(vols[i]) if i < len(vols) and vols[i] is not None else 0.0,
+                    }
+                )
+
+            if rows:
+                df = pd.DataFrame(rows)
+                return df, meta
+        except Exception:
+            continue
+
+    # 備援：最新 yfinance（亦內建 curl_cffi）
+    if yf is not None:
+        try:
+            hist = yf.Ticker(ticker).history(period=range_str)
+            if hist is not None and not hist.empty:
+                df = hist.reset_index()
+                if "Date" in df.columns:
+                    df["Date"] = df["Date"].astype(str).str[:10]
+                return df[["Date", "Open", "High", "Low", "Close", "Volume"]].dropna(subset=["Close"]), {}
+        except Exception:
+            pass
+
+    return None, {}
+
+
+# ==========================================
+# 資料源 2：證交所 TWSE / 櫃買中心 TPEx 官方每日收盤表（一次抓全市場）
+# ==========================================
+def fetch_tw_official_board() -> Dict[str, Dict[str, Any]]:
+    cached = get_cache("tw_official_board", ttl_seconds=300)
+    if cached:
+        return cached
+
+    board: Dict[str, Dict[str, Any]] = {}
+
+    # 1. 上市全市場（TWSE OpenAPI）
+    try:
+        r = http_get("https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL", timeout=10)
+        if r.status_code == 200:
+            for row in r.json():
+                code = str(row.get("Code", "")).strip()
+                price = safe_float(row.get("ClosingPrice"))
+                change = safe_float(row.get("Change"))
+                vol = safe_float(row.get("TradeVolume")) or 0.0
+                if code and price is not None:
+                    prev = (price - change) if change is not None else price
+                    pct = (change / prev * 100.0) if (change is not None and prev) else 0.0
+                    board[code] = {
+                        "name": str(row.get("Name", code)).strip(),
+                        "price": safe_round(price),
+                        "change": safe_round(change),
+                        "change_pct": safe_round(pct),
+                        "volume": int(vol),
+                        "market": "TWSE",
+                    }
+    except Exception:
+        pass
+
+    # 2. 上櫃全市場（TPEx OpenAPI）
+    try:
+        r = http_get(
+            "https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes",
+            timeout=10,
+        )
+        if r.status_code == 200:
+            for row in r.json():
+                code = str(row.get("SecuritiesCompanyCode", "")).strip()
+                price = safe_float(row.get("Close"))
+                change = safe_float(row.get("Change"))
+                vol = safe_float(row.get("TradingShares")) or 0.0
+                if code and price is not None:
+                    prev = (price - change) if change is not None else price
+                    pct = (change / prev * 100.0) if (change is not None and prev) else 0.0
+                    board[code] = {
+                        "name": str(row.get("CompanyName", code)).strip(),
+                        "price": safe_round(price),
+                        "change": safe_round(change),
+                        "change_pct": safe_round(pct),
+                        "volume": int(vol),
+                        "market": "TPEx",
+                    }
+    except Exception:
+        pass
+
+    if board:
+        set_cache("tw_official_board", board)
+    return board
+
+
+def fetch_twse_index_fallback() -> Optional[Dict[str, Any]]:
+    """從證交所官方 FMTQIK 取得最新台灣加權指數收盤點位與漲跌"""
+    try:
+        r = http_get("https://openapi.twse.com.tw/v1/exchangeReport/FMTQIK", timeout=10)
+        if r.status_code == 200:
+            rows = r.json()
+            if rows:
+                last = rows[-1]
+                price = safe_float(last.get("TAIEX"))
+                change = safe_float(last.get("Change"))
+                if price is not None:
+                    prev = (price - change) if change is not None else price
+                    pct = (change / prev * 100.0) if (change is not None and prev) else 0.0
+                    return {
+                        "ticker": "^TWII",
+                        "price": safe_round(price),
+                        "change": safe_round(change),
+                        "change_pct": safe_round(pct),
+                        "source": "TWSE",
+                    }
+    except Exception:
+        pass
+    return None
+
+
+# ==========================================
+# 資料源 3：FinMind 台股歷史日 K（Yahoo 失敗時的強力備援）
+# ==========================================
+def fetch_finmind_history(code: str, days: int = 420) -> Optional[pd.DataFrame]:
+    start_date = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
+    params = {
+        "dataset": "TaiwanStockPrice",
+        "data_id": code,
+        "start_date": start_date,
+    }
+    if FINMIND_TOKEN:
+        params["token"] = FINMIND_TOKEN
+
+    try:
+        r = http_get("https://api.finmindtrade.com/api/v4/data", params=params, timeout=12)
+        payload = r.json()
+        if payload.get("status") != 200 or not payload.get("data"):
+            return None
+        df = pd.DataFrame(payload["data"])
+        out = pd.DataFrame(
+            {
+                "Date": df["date"].astype(str),
+                "Open": pd.to_numeric(df["open"], errors="coerce"),
+                "High": pd.to_numeric(df["max"], errors="coerce"),
+                "Low": pd.to_numeric(df["min"], errors="coerce"),
+                "Close": pd.to_numeric(df["close"], errors="coerce"),
+                "Volume": pd.to_numeric(df["Trading_Volume"], errors="coerce").fillna(0),
+            }
+        ).dropna(subset=["Close"])
+        return out if not out.empty else None
+    except Exception:
+        return None
+
+
+# ==========================================
+# 資料源 4：Stooq CSV（美股指數／個股／匯率備援）
+# ==========================================
+def fetch_stooq_quote(ticker: str) -> Optional[Dict[str, Any]]:
+    stooq_sym = STOOQ_SYMBOL_MAP.get(ticker)
+    if not stooq_sym:
+        return None
+    try:
+        url = f"https://stooq.com/q/d/l/?s={quote(stooq_sym, safe='')}&i=d"
+        r = http_get(url, timeout=10)
+        if r.status_code != 200 or "Close" not in r.text:
+            return None
+        df = pd.read_csv(io.StringIO(r.text)).dropna(subset=["Close"])
+        if df.empty:
+            return None
+        latest = df.iloc[-1]
+        prev = df.iloc[-2] if len(df) >= 2 else latest
         price = float(latest["Close"])
         prev_close = float(prev["Close"])
         change = price - prev_close
-        change_pct = (change / prev_close * 100) if prev_close else 0.0
-
+        pct = (change / prev_close * 100.0) if prev_close else 0.0
         return {
             "ticker": ticker,
             "price": safe_round(price),
             "change": safe_round(change),
-            "change_pct": safe_round(change_pct),
-            "volume": int(latest["Volume"]) if not pd.isna(latest["Volume"]) else 0,
+            "change_pct": safe_round(pct),
+            "volume": int(latest["Volume"]) if "Volume" in df.columns and not pd.isna(latest["Volume"]) else 0,
+            "source": "Stooq",
         }
-    except Exception as e:
-        return {"ticker": ticker, "price": None, "change": None, "change_pct": None, "error": str(e)}
+    except Exception:
+        return None
 
 
-def resolve_tw_ticker(symbol: str) -> tuple[str, pd.DataFrame]:
-    """自動判斷台股代碼是上市 (.TW) 還是上櫃 (.TWO)"""
+# ==========================================
+# 統一報價與歷史 K 線抓取函式（自動多源備援）
+# ==========================================
+def fetch_quote(ticker: str) -> Dict[str, Any]:
+    # 1. 若為台股個股，優先查證交所/櫃買全市場官方快取表（最快、不吃額度）
+    if ticker.endswith(".TW") or ticker.endswith(".TWO"):
+        code = ticker.replace(".TW", "").replace(".TWO", "")
+        board = fetch_tw_official_board()
+        if code in board:
+            b = board[code]
+            return {
+                "ticker": ticker,
+                "price": b["price"],
+                "change": b["change"],
+                "change_pct": b["change_pct"],
+                "volume": b["volume"],
+                "source": b["market"],
+            }
+
+    # 2. Yahoo Finance v8 Chart API（Chrome TLS 模擬）
+    df, meta = fetch_yahoo_chart(ticker, range_str="10d")
+    if df is not None and not df.empty:
+        latest_close = float(df["Close"].iloc[-1])
+        prev_close = float(df["Close"].iloc[-2]) if len(df) >= 2 else safe_float(meta.get("chartPreviousClose")) or latest_close
+        # 若盤中有即時價，優先使用 meta.regularMarketPrice
+        reg_price = safe_float(meta.get("regularMarketPrice"))
+        price = reg_price if reg_price is not None else latest_close
+        change = price - prev_close
+        pct = (change / prev_close * 100.0) if prev_close else 0.0
+        return {
+            "ticker": ticker,
+            "price": safe_round(price),
+            "change": safe_round(change),
+            "change_pct": safe_round(pct),
+            "volume": int(df["Volume"].iloc[-1]) if not df.empty else 0,
+            "source": "Yahoo",
+        }
+
+    # 3. 台灣加權指數備援（證交所官方 FMTQIK + FinMind TAIEX）
+    if ticker == "^TWII":
+        twse_idx = fetch_twse_index_fallback()
+        if twse_idx:
+            return twse_idx
+        fm_df = fetch_finmind_history("TAIEX", days=20)
+        if fm_df is not None and len(fm_df) >= 2:
+            p = float(fm_df["Close"].iloc[-1])
+            prev = float(fm_df["Close"].iloc[-2])
+            ch = p - prev
+            return {
+                "ticker": ticker,
+                "price": safe_round(p),
+                "change": safe_round(ch),
+                "change_pct": safe_round(ch / prev * 100.0 if prev else 0.0),
+                "source": "FinMind",
+            }
+
+    # 4. 美股／匯率 Stooq 備援
+    stooq_q = fetch_stooq_quote(ticker)
+    if stooq_q:
+        return stooq_q
+
+    # 5. 台股個股 FinMind 備援
+    if ticker.endswith(".TW") or ticker.endswith(".TWO"):
+        code = ticker.replace(".TW", "").replace(".TWO", "")
+        fm_df = fetch_finmind_history(code, days=20)
+        if fm_df is not None and len(fm_df) >= 2:
+            p = float(fm_df["Close"].iloc[-1])
+            prev = float(fm_df["Close"].iloc[-2])
+            ch = p - prev
+            return {
+                "ticker": ticker,
+                "price": safe_round(p),
+                "change": safe_round(ch),
+                "change_pct": safe_round(ch / prev * 100.0 if prev else 0.0),
+                "volume": int(fm_df["Volume"].iloc[-1]),
+                "source": "FinMind",
+            }
+
+    return {"ticker": ticker, "price": None, "change": None, "change_pct": None, "volume": 0, "source": "unavailable"}
+
+
+def resolve_tw_history(symbol: str, days: int = 420) -> Tuple[str, pd.DataFrame, str]:
+    """取得台股歷史日 K（Yahoo Chart 優先，失敗自動切換 FinMind）"""
     clean = normalize_symbol(symbol)
-    for suffix in (".TW", ".TWO"):
+    range_str = "2y" if days >= 300 else "6mo"
+
+    # 依官方市場表先判斷上市或上櫃順序，減少無效請求
+    board = fetch_tw_official_board()
+    if clean in board and board[clean].get("market") == "TPEx":
+        suffixes = (".TWO", ".TW")
+    else:
+        suffixes = (".TW", ".TWO")
+
+    for suffix in suffixes:
         full_ticker = f"{clean}{suffix}"
-        hist = yf.Ticker(full_ticker).history(period="18mo")
-        if not hist.empty and len(hist) >= 5:
-            return full_ticker, hist
-    raise HTTPException(status_code=404, detail=f"找不到台股代號或名稱「{symbol}」的報價資料")
+        df, _ = fetch_yahoo_chart(full_ticker, range_str=range_str)
+        if df is not None and len(df) >= 5:
+            return full_ticker, df, "Yahoo"
+
+    # 完整備援：FinMind（免區分 .TW / .TWO）
+    fm_df = fetch_finmind_history(clean, days=days)
+    if fm_df is not None and len(fm_df) >= 5:
+        suffix = ".TWO" if (clean in board and board[clean].get("market") == "TPEx") else ".TW"
+        return f"{clean}{suffix}", fm_df, "FinMind"
+
+    raise HTTPException(status_code=404, detail=f"找不到台股代號或名稱「{symbol}」的歷史報價資料")
 
 
+# ==========================================
+# 期交所 TAIFEX 台指期與外資未平倉（修正欄位解析）
+# ==========================================
 def fetch_taifex_txf() -> Dict[str, Any]:
-    """抓取期交所台指期近月行情與外資期貨未平倉淨口數"""
     result: Dict[str, Any] = {
         "contract": "TX (台指期近月)",
         "close": None,
@@ -185,41 +538,73 @@ def fetch_taifex_txf() -> Dict[str, Any]:
         "date": None,
     }
     try:
-        r_fut = requests.get(
-            "https://openapi.taifex.com.tw/v1/DailyMarketReportFut", timeout=8
-        )
-        if r_fut.ok:
+        r_fut = http_get("https://openapi.taifex.com.tw/v1/DailyMarketReportFut", timeout=10)
+        if r_fut.status_code == 200:
             rows = [
                 row
                 for row in r_fut.json()
-                if row.get("Contract") == "TX" and row.get("TradingSession") == "一般"
+                if str(row.get("Contract", "")).strip() == "TX"
+                and "一般" in str(row.get("TradingSession", ""))
+                and "/" not in str(row.get("ContractMonth(Week)", ""))
             ]
             if rows:
                 near = rows[0]
-                result["close"] = safe_round(near.get("Last"))
-                result["change"] = safe_round(near.get("Change"))
-                pct_str = str(near.get("Change%", "")).replace("%", "")
-                result["change_pct"] = safe_round(pct_str)
-                result["date"] = near.get("Date")
+                close_val = safe_float(near.get("Last"))
+                chg_val = safe_float(near.get("Change"))
+                pct_val = safe_float(near.get("Change%")) or safe_float(near.get("%Change"))
+                if pct_val is None and close_val is not None and chg_val is not None:
+                    prev_val = close_val - chg_val
+                    if prev_val:
+                        pct_val = chg_val / prev_val * 100.0
+                result["close"] = safe_round(close_val)
+                result["change"] = safe_round(chg_val)
+                result["change_pct"] = safe_round(pct_val)
+                result["date"] = str(near.get("Date", ""))
 
-        r_oi = requests.get(
+        r_oi = http_get(
             "https://openapi.taifex.com.tw/v1/MarketDataOfMajorInstitutionalTradersDetailsOfFuturesContractsBytheDate",
-            timeout=8,
+            timeout=10,
         )
-        if r_oi.ok:
+        if r_oi.status_code == 200:
             for row in r_oi.json():
-                if row.get("Contract") == "臺股期貨" and "外資" in str(row.get("Item", "")):
-                    oi_val = row.get("OpenInterestNetLot") or row.get("NetOpenInterest")
+                row_vals = " ".join(str(v) for v in row.values())
+                is_tx = ("臺股期貨" in row_vals) or ("台股期貨" in row_vals) or (str(row.get("ContractCode", "")).strip() == "TX")
+                is_foreign = "外資" in row_vals
+                if is_tx and is_foreign:
+                    # 依序尋找常見淨未平倉口數欄位
+                    oi_val = None
+                    for k in (
+                        "OpenInterestNetLot",
+                        "NetOpenInterest",
+                        "NetOpenInterestLot",
+                        "OpenInterestNetVolume",
+                        "NetOIVolume",
+                    ):
+                        if k in row and safe_float(row.get(k)) is not None:
+                            oi_val = safe_float(row.get(k))
+                            break
+                    # 若無直接淨口數欄位，改以多單未平倉減空單未平倉計算
+                    if oi_val is None:
+                        long_oi = None
+                        short_oi = None
+                        for k, v in row.items():
+                            kl = k.lower()
+                            if "openinterest" in kl and ("lot" in kl or "volume" in kl) and "value" not in kl and "contract" not in kl:
+                                if "long" in kl and "short" not in kl:
+                                    long_oi = safe_float(v)
+                                elif "short" in kl and "long" not in kl:
+                                    short_oi = safe_float(v)
+                        if long_oi is not None and short_oi is not None:
+                            oi_val = long_oi - short_oi
                     if oi_val is not None:
-                        result["foreign_net_oi"] = int(float(str(oi_val).replace(",", "")))
-                    break
+                        result["foreign_net_oi"] = int(round(oi_val))
+                        break
     except Exception:
         pass
     return result
 
 
 def fetch_foreign_flow(code: str) -> Dict[str, Any]:
-    """透過 FinMind Open API 取得近 30 個交易日外資與投信買賣超（單位：張）"""
     start_date = (datetime.now() - timedelta(days=50)).strftime("%Y-%m-%d")
     params = {
         "dataset": "TaiwanStockInstitutionalInvestorsBuySell",
@@ -238,9 +623,7 @@ def fetch_foreign_flow(code: str) -> Dict[str, Any]:
         "daily": [],
     }
     try:
-        r = requests.get(
-            "https://api.finmindtrade.com/api/v4/data", params=params, timeout=10
-        )
+        r = http_get("https://api.finmindtrade.com/api/v4/data", params=params, timeout=10)
         payload = r.json()
         if payload.get("status") != 200 or not payload.get("data"):
             return default_resp
@@ -307,21 +690,34 @@ def fetch_foreign_flow(code: str) -> Dict[str, Any]:
 
 
 # ==========================================
-# 首頁託管與健康檢查
+# 首頁託管、健康檢查與來源診斷
 # ==========================================
 @app.get("/health")
 def health_check():
-    """供 Render 或 GitHub Actions 防休眠排程檢查服務狀態"""
-    return {"status": "ok", "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+    return {"status": "ok", "version": "2.0.0", "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+
+
+@app.get("/api/debug")
+def debug_sources():
+    """快速檢驗各外部免費 API 在雲端環境的連線狀態"""
+    dji = fetch_quote("^DJI")
+    twii = fetch_quote("^TWII")
+    tsmc = fetch_quote("2330.TW")
+    txf = fetch_taifex_txf()
+    return {
+        "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "curl_cffi_available": cffi_requests is not None,
+        "sample_quotes": {"DJI": dji, "TAIEX": twii, "2330": tsmc},
+        "txf": txf,
+    }
 
 
 @app.get("/", include_in_schema=False)
 def serve_dashboard():
-    """直接回傳同源看盤儀表板 index.html"""
     html_path = BASE_DIR / "index.html"
     if html_path.exists():
         return FileResponse(html_path)
-    return {"message": "API 運作中，請前往 /docs 測試端點，或確認根目錄包含 index.html"}
+    return {"message": "API 運作中，請前往 /docs 測試端點"}
 
 
 # ==========================================
@@ -330,7 +726,7 @@ def serve_dashboard():
 @app.get("/api/overview")
 def get_market_overview(force_refresh: bool = Query(default=False)):
     if not force_refresh:
-        cached = get_cache("overview", ttl_seconds=60)
+        cached = get_cache("overview", ttl_seconds=90)
         if cached:
             return cached
 
@@ -345,7 +741,7 @@ def get_market_overview(force_refresh: bool = Query(default=False)):
         ("櫃買指數", "OTC", "^TWOII"),
     ]
 
-    with ThreadPoolExecutor(max_workers=6) as ex:
+    with ThreadPoolExecutor(max_workers=4) as ex:
         us_futs = [(n, en, ex.submit(fetch_quote, tk)) for n, en, tk in us_map]
         tw_futs = [(n, en, ex.submit(fetch_quote, tk)) for n, en, tk in tw_map]
         txf_fut = ex.submit(fetch_taifex_txf)
@@ -373,9 +769,12 @@ def get_market_overview(force_refresh: bool = Query(default=False)):
 @app.get("/api/ecosystem")
 def get_tsmc_ecosystem(force_refresh: bool = Query(default=False)):
     if not force_refresh:
-        cached = get_cache("ecosystem", ttl_seconds=120)
+        cached = get_cache("ecosystem", ttl_seconds=180)
         if cached:
             return cached
+
+    # 預先暖機證交所/櫃買全市場官方表（1 次請求涵蓋所有台股供應鏈）
+    fetch_tw_official_board()
 
     tw_supply_list = [
         ("弘塑", "3131.TWO", "CoWoS 濕製程設備"),
@@ -410,7 +809,7 @@ def get_tsmc_ecosystem(force_refresh: bool = Query(default=False)):
     )
 
     quote_map: Dict[str, Dict[str, Any]] = {}
-    with ThreadPoolExecutor(max_workers=8) as ex:
+    with ThreadPoolExecutor(max_workers=4) as ex:
         fut_map = {ex.submit(fetch_quote, tk): tk for tk in all_tickers}
         for f in as_completed(fut_map):
             tk = fut_map[f]
@@ -425,7 +824,7 @@ def get_tsmc_ecosystem(force_refresh: bool = Query(default=False)):
         adr_in_twd = (tsmc_adr["price"] * usd_twd) / 5.0
         adr_premium_pct = safe_round((adr_in_twd - tsmc_tw["price"]) / tsmc_tw["price"] * 100)
 
-    def build_group(items: List[tuple[str, str, str]]):
+    def build_group(items: List[Tuple[str, str, str]]):
         res = []
         for name, tk, role in items:
             q = quote_map.get(tk, {})
@@ -444,7 +843,6 @@ def get_tsmc_ecosystem(force_refresh: bool = Query(default=False)):
             )
         return res
 
-    # 依據大客戶即時表現產出簡明連動分析
     nvda_pct = quote_map.get("NVDA", {}).get("change_pct") or 0
     aapl_pct = quote_map.get("AAPL", {}).get("change_pct") or 0
     avgo_pct = quote_map.get("AVGO", {}).get("change_pct") or 0
@@ -484,12 +882,12 @@ def diagnose_stock(
     raw_data = get_cache(cache_key, ttl_seconds=180)
 
     if not raw_data:
-        full_ticker, hist = resolve_tw_ticker(code)
+        full_ticker, hist, data_source = resolve_tw_history(code, days=420)
         close = hist["Close"]
         latest_price = float(close.iloc[-1])
         prev_close = float(close.iloc[-2]) if len(close) >= 2 else latest_price
         change = latest_price - prev_close
-        change_pct = (change / prev_close * 100) if prev_close else 0.0
+        change_pct = (change / prev_close * 100.0) if prev_close else 0.0
 
         ma20 = float(close.rolling(20).mean().iloc[-1]) if len(close) >= 20 else None
         ma60 = float(close.rolling(60).mean().iloc[-1]) if len(close) >= 60 else None
@@ -509,18 +907,15 @@ def diagnose_stock(
 
         foreign_flow = fetch_foreign_flow(code)
 
-        info_name = TW_NAME_MAP.get(code)
-        if not info_name:
-            try:
-                info = yf.Ticker(full_ticker).info
-                info_name = info.get("shortName") or info.get("longName") or code
-            except Exception:
-                info_name = code
+        # 從官方市場表補上中文股名
+        board = fetch_tw_official_board()
+        info_name = TW_NAME_MAP.get(code) or (board.get(code, {}).get("name")) or code
 
         raw_data = {
             "code": code,
             "ticker": full_ticker,
             "name": info_name,
+            "data_source": data_source,
             "price": safe_round(latest_price),
             "change": safe_round(change),
             "change_pct": safe_round(change_pct),
@@ -545,13 +940,12 @@ def diagnose_stock(
     def calc_bias(ma_val: Optional[float]) -> Optional[float]:
         if not ma_val or not price:
             return None
-        return safe_round((price - ma_val) / ma_val * 100)
+        return safe_round((price - ma_val) / ma_val * 100.0)
 
     bias20 = calc_bias(ma20)
     bias60 = calc_bias(ma60)
     bias240 = calc_bias(ma240)
 
-    # 短線參考（約投入預算 35%）
     short_support = min(x for x in [ma20, low_7d, price] if x is not None)
     short_entry_low = safe_round(short_support * 0.99)
     short_entry_high = safe_round(short_support * 1.015)
@@ -559,14 +953,12 @@ def diagnose_stock(
     short_amount = int(round(budget * 0.35, -2))
     short_est_shares = int(short_amount / price) if price else 0
 
-    # 長線參考（約投入預算 65%，分 3 批）
     long_base = ma60 or ma20 or price
     long_low = min(x for x in [ma60, ma240, price * 0.92] if x is not None)
     long_amount_total = int(round(budget * 0.65, -2))
     long_per_tranche = int(round(long_amount_total / 3, -2))
     long_est_shares = int(long_amount_total / price) if price else 0
 
-    # 風險評估引擎
     warnings: List[str] = []
     risk_score = 0
 
@@ -639,51 +1031,23 @@ def diagnose_stock(
 
 
 # ==========================================
-# API 端點 4：台股潛力股自動篩選雷達
+# API 端點 4：台股潛力股自動篩選雷達（改用多源備援）
 # ==========================================
-def _extract_ticker_df(df_all: pd.DataFrame, ticker: str) -> pd.DataFrame:
-    if df_all is None or df_all.empty:
-        return pd.DataFrame()
-    if isinstance(df_all.columns, pd.MultiIndex):
-        if ticker in df_all.columns.get_level_values(0):
-            return df_all[ticker].dropna(subset=["Close"])
-        return pd.DataFrame()
-    return df_all.dropna(subset=["Close"])
+def _scan_one_watchlist_item(item: Dict[str, str]) -> Optional[Dict[str, Any]]:
+    try:
+        df, _ = fetch_yahoo_chart(item["ticker"], range_str="6mo")
+        if df is None or len(df) < 25:
+            df = fetch_finmind_history(item["code"], days=160)
+        if df is None or len(df) < 25:
+            return None
 
-
-def _build_watchlist_snapshot(
-    watchlist: List[Dict[str, str]],
-    cache_key: str,
-    force_refresh: bool = False,
-) -> List[Dict[str, Any]]:
-    if not force_refresh:
-        cached = get_cache(cache_key, ttl_seconds=600)
-        if cached is not None:
-            return cached
-
-    tickers = [item["ticker"] for item in watchlist]
-    df_all = yf.download(
-        tickers=tickers,
-        period="5mo",
-        group_by="ticker",
-        auto_adjust=False,
-        progress=False,
-        threads=True,
-    )
-
-    tech_items: List[Dict[str, Any]] = []
-    for item in watchlist:
-        hist = _extract_ticker_df(df_all, item["ticker"])
-        if hist.empty or len(hist) < 25:
-            continue
-
-        close = hist["Close"]
-        volume = hist["Volume"]
+        close = df["Close"]
+        volume = df["Volume"]
 
         price = float(close.iloc[-1])
         prev_close = float(close.iloc[-2])
         change = price - prev_close
-        change_pct = (change / prev_close * 100) if prev_close else 0.0
+        change_pct = (change / prev_close * 100.0) if prev_close else 0.0
 
         ma5 = float(close.rolling(5).mean().iloc[-1])
         ma20_series = close.rolling(20).mean()
@@ -698,48 +1062,50 @@ def _build_watchlist_snapshot(
         vol_ratio = (latest_vol / prev5_avg_vol) if prev5_avg_vol > 0 else 0.0
         vol_lots = int(round(latest_vol / 1000.0))
         turnover_ntd = price * latest_vol
-        bias20 = ((price - ma20) / ma20 * 100) if ma20 else 0.0
+        bias20 = ((price - ma20) / ma20 * 100.0) if ma20 else 0.0
 
-        tech_items.append(
-            {
-                **item,
-                "price": safe_round(price),
-                "change": safe_round(change),
-                "change_pct": safe_round(change_pct),
-                "ma5": safe_round(ma5),
-                "ma20": safe_round(ma20),
-                "ma60": safe_round(ma60),
-                "ma20_slope_up": ma20 > ma20_prev5,
-                "bias20_pct": safe_round(bias20),
-                "vol_lots": vol_lots,
-                "vol_ratio": safe_round(vol_ratio),
-                "turnover_mn": safe_round(turnover_ntd / 1_000_000.0, 1),
-            }
-        )
+        flow = fetch_foreign_flow(item["code"])
 
-    flow_map: Dict[str, Dict[str, Any]] = {}
-    with ThreadPoolExecutor(max_workers=5) as executor:
-        future_to_code = {
-            executor.submit(fetch_foreign_flow, item["code"]): item["code"]
-            for item in tech_items
+        return {
+            **item,
+            "price": safe_round(price),
+            "change": safe_round(change),
+            "change_pct": safe_round(change_pct),
+            "ma5": safe_round(ma5),
+            "ma20": safe_round(ma20),
+            "ma60": safe_round(ma60),
+            "ma20_slope_up": ma20 > ma20_prev5,
+            "bias20_pct": safe_round(bias20),
+            "vol_lots": vol_lots,
+            "vol_ratio": safe_round(vol_ratio),
+            "turnover_mn": safe_round(turnover_ntd / 1_000_000.0, 1),
+            "foreign_flow": flow,
         }
-        for future in as_completed(future_to_code):
-            code = future_to_code[future]
-            try:
-                flow_map[code] = future.result()
-            except Exception:
-                flow_map[code] = {
-                    "foreign_5d_lots": 0,
-                    "foreign_20d_lots": 0,
-                    "trust_5d_lots": 0,
-                    "consecutive_days": 0,
-                    "trend_label": "暫無籌碼資料",
-                }
+    except Exception:
+        return None
 
-    snapshot = [
-        {**item, "foreign_flow": flow_map.get(item["code"], {})} for item in tech_items
-    ]
-    return set_cache(cache_key, snapshot)
+
+def _build_watchlist_snapshot(
+    watchlist: List[Dict[str, str]],
+    cache_key: str,
+    force_refresh: bool = False,
+) -> List[Dict[str, Any]]:
+    if not force_refresh:
+        cached = get_cache(cache_key, ttl_seconds=900)
+        if cached is not None:
+            return cached
+
+    snapshot: List[Dict[str, Any]] = []
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        futures = [executor.submit(_scan_one_watchlist_item, item) for item in watchlist]
+        for f in as_completed(futures):
+            res = f.result()
+            if res is not None:
+                snapshot.append(res)
+
+    if snapshot:
+        set_cache(cache_key, snapshot)
+    return snapshot
 
 
 @app.get("/api/potential")

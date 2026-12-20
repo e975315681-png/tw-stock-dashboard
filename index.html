@@ -854,7 +854,7 @@
 
     async function fetchApi(path) {
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 25000);
+      const timer = setTimeout(() => ctrl.abort(), 55000);
       try {
         const res = await fetch(`${API_BASE}${path}`, { signal: ctrl.signal });
         clearTimeout(timer);
@@ -1091,7 +1091,7 @@
         <div class="diag-header">
           <div>
             <div class="diag-title">${d.code} ${d.name}</div>
-            <div class="idx-sub">成交量：${fmtInt(d.vol_lots)} 張 ｜ 量比：${d.vol_ratio || "--"}x</div>
+            <div class="idx-sub">成交量：${fmtInt(d.vol_lots)} 張 ｜ 量比：${d.vol_ratio || "--"}x${d.data_source ? ` ｜ 來源：${d.data_source}` : ""}</div>
           </div>
           <div style="text-align:right;">
             <div class="diag-price ${signClass(d.change)}">${fmtNum(d.price)}</div>
@@ -1177,8 +1177,12 @@
         state.potential = data;
         renderPotential(data);
       } catch (err) {
-        state.potential = MOCK.potential;
-        renderPotential(MOCK.potential);
+        if (state.isLive) {
+          grid.innerHTML = `<div class="card" style="grid-column:1/-1;text-align:center;color:var(--muted);">潛力股掃描逾時，請點擊 <button class="btn" onclick="loadPotential(true)">重新掃描</button></div>`;
+        } else {
+          state.potential = MOCK.potential;
+          renderPotential(MOCK.potential);
+        }
       }
     }
 
@@ -1194,8 +1198,13 @@
         setConnectionStatus(true, data.updated_at);
         renderDiagnostic(data);
       } catch (err) {
-        if (state.isLive && String(err.message).includes("404")) {
-          body.innerHTML = `<div class="card-risk">找不到「${raw}」的台股資料，請確認輸入正確的 4 碼台股代號（例如 2330、2317、3131）。</div>`;
+        if (state.isLive) {
+          const is404 = String(err.message).includes("404");
+          body.innerHTML = `<div class="card-risk">
+            <strong>${is404 ? `找不到「${raw}」的台股資料` : `暫時無法取得「${raw}」的即時報價`}</strong>
+            <div style="margin-top:6px;font-size:0.84rem;">${is404 ? "請確認輸入正確的 4 碼台股代號（例如 2330、2317、3131）。" : "外部報價源回應較慢或逾時，請稍候幾秒後點擊下方重新整理。"}</div>
+            <button class="btn" style="margin-top:10px;" onclick="searchStock()">重新抓取 ${raw}</button>
+          </div>`;
         } else {
           renderDiagnostic(buildMockStock(raw, budget));
         }
