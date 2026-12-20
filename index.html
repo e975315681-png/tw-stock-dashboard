@@ -1,0 +1,1276 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>台股與台積電生態系觀察儀表板 | TW Stock & TSMC Radar</title>
+  <style>
+    :root {
+      --bg: #F8FAFC;
+      --card: #FFFFFF;
+      --text: #1E293B;
+      --muted: #64748B;
+      --green-bg: #E8F5E9;
+      --green-accent: #81C784;
+      --green-text: #2E7D32;
+      --blue-bg: #E3F2FD;
+      --blue-accent: #64B5F6;
+      --blue-text: #1565C0;
+      --red-line: #EF9A9A;
+      --red-soft: #FFF5F5;
+      --up: #D32F2F;
+      --down: #2E7D32;
+      --border: #E2E8F0;
+      --radius: 14px;
+      --shadow: 0 2px 10px rgba(30, 41, 59, 0.04);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Noto Sans TC", "PingFang TC", "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .container {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 18px 16px 48px;
+    }
+
+    /* Header */
+    .topbar {
+      background: linear-gradient(135deg, var(--blue-bg) 0%, #FFFFFF 55%, var(--green-bg) 100%);
+      border: 1px solid #DBEAFE;
+      border-bottom: 1.5px solid var(--red-line);
+      border-radius: var(--radius);
+      padding: 18px 20px;
+      margin-bottom: 18px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      box-shadow: var(--shadow);
+    }
+    .brand h1 {
+      font-size: 1.28rem;
+      font-weight: 700;
+      letter-spacing: 0.2px;
+      color: var(--text);
+    }
+    .brand .sub {
+      font-size: 0.8rem;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .top-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      padding: 5px 11px;
+      border-radius: 999px;
+      background: var(--green-bg);
+      color: var(--green-text);
+      border: 1px solid #C8E6C9;
+    }
+    .status-pill.mock {
+      background: #FFF8E1;
+      color: #9A6700;
+      border-color: #FFE082;
+    }
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--green-accent);
+    }
+    .status-pill.mock .status-dot { background: #F59E0B; }
+
+    .time-label {
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+    .btn {
+      cursor: pointer;
+      border: 1px solid var(--blue-accent);
+      background: var(--card);
+      color: var(--blue-text);
+      font-weight: 600;
+      font-size: 0.82rem;
+      padding: 7px 14px;
+      border-radius: 9px;
+      transition: all 0.16s ease;
+    }
+    .btn:hover { background: var(--blue-bg); }
+    .btn-primary {
+      background: var(--blue-accent);
+      color: #FFFFFF;
+      border-color: var(--blue-accent);
+    }
+    .btn-primary:hover { background: #42A5F5; }
+
+    .fallback-banner {
+      display: none;
+      background: #FFFDF7;
+      border: 1px solid var(--red-line);
+      color: #7F1D1D;
+      border-radius: 10px;
+      padding: 10px 14px;
+      font-size: 0.82rem;
+      margin-bottom: 16px;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+    .fallback-banner.show { display: flex; flex-wrap: wrap; }
+
+    /* Section Header */
+    .section { margin-bottom: 24px; }
+    .section-head {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px;
+      margin-bottom: 12px;
+      padding-bottom: 7px;
+      border-bottom: 1px solid var(--red-line);
+    }
+    .section-title {
+      font-size: 1.04rem;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .section-title .accent-bar {
+      width: 4px;
+      height: 16px;
+      border-radius: 2px;
+      background: var(--blue-accent);
+      display: inline-block;
+    }
+    .en-tag {
+      font-size: 0.76rem;
+      font-weight: 500;
+      color: var(--muted);
+    }
+
+    /* Grids & Cards */
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 14px;
+    }
+    .grid-4 {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 14px;
+    }
+    @media (max-width: 960px) {
+      .grid-3, .grid-4 { grid-template-columns: repeat(2, 1fr); }
+    }
+    @media (max-width: 640px) {
+      .grid-3, .grid-4, .grid-2 { grid-template-columns: 1fr; }
+      .topbar { padding: 14px; }
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 15px 16px;
+      box-shadow: var(--shadow);
+    }
+    .card-blue { background: linear-gradient(180deg, #F4F9FF 0%, #FFFFFF 100%); border-color: #CFE5FC; }
+    .card-green { background: linear-gradient(180deg, #F3FBF4 0%, #FFFFFF 100%); border-color: #C8E6C9; }
+    .card-risk {
+      background: var(--red-soft);
+      border: 1px solid var(--red-line);
+      border-radius: var(--radius);
+      padding: 15px 16px;
+    }
+
+    .mini-title {
+      font-size: 0.8rem;
+      font-weight: 700;
+      color: var(--blue-text);
+      margin-bottom: 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .idx-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 7px 0;
+      border-bottom: 1px dashed #EDF2F7;
+    }
+    .idx-row:last-child { border-bottom: none; padding-bottom: 0; }
+    .idx-name { font-size: 0.88rem; font-weight: 600; }
+    .idx-sub { font-size: 0.72rem; color: var(--muted); }
+    .idx-val { text-align: right; }
+    .price-num { font-size: 0.96rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .chg-num { font-size: 0.78rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .up { color: var(--up); }
+    .down { color: var(--down); }
+    .flat { color: var(--muted); }
+
+    /* Tabs */
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .tab-btn {
+      cursor: pointer;
+      border: 1px solid #D6E4F0;
+      background: var(--card);
+      color: var(--muted);
+      padding: 7px 14px;
+      border-radius: 999px;
+      font-size: 0.83rem;
+      font-weight: 600;
+      transition: all 0.15s;
+    }
+    .tab-btn.active {
+      background: var(--blue-bg);
+      color: var(--blue-text);
+      border-color: var(--blue-accent);
+    }
+
+    .eco-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 13px 14px;
+      transition: transform 0.15s, border-color 0.15s;
+    }
+    .eco-card.clickable { cursor: pointer; }
+    .eco-card.clickable:hover {
+      transform: translateY(-2px);
+      border-color: var(--blue-accent);
+      background: #FAFDFF;
+    }
+    .eco-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 6px;
+      margin-bottom: 6px;
+    }
+    .badge {
+      display: inline-block;
+      font-size: 0.71rem;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--green-bg);
+      color: var(--green-text);
+    }
+    .badge-blue { background: var(--blue-bg); color: var(--blue-text); }
+    .badge-red { background: #FFEBEE; color: #C62828; border: 1px solid var(--red-line); }
+
+    .insight-box {
+      margin-top: 12px;
+      background: var(--green-bg);
+      border-left: 3px solid var(--green-accent);
+      border-radius: 10px;
+      padding: 12px 15px;
+      font-size: 0.84rem;
+    }
+    .insight-box ul { padding-left: 18px; margin-top: 6px; }
+    .insight-box li { margin-bottom: 5px; }
+
+    /* Potential Radar */
+    .filter-bar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .chip-group { display: flex; flex-wrap: wrap; gap: 6px; }
+    .chip {
+      cursor: pointer;
+      font-size: 0.78rem;
+      padding: 5px 11px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--muted);
+      font-weight: 600;
+    }
+    .chip.active {
+      background: var(--green-bg);
+      color: var(--green-text);
+      border-color: var(--green-accent);
+    }
+    .toggle-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--text);
+      background: var(--card);
+      border: 1px solid var(--red-line);
+      padding: 5px 11px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+
+    .pot-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 15px;
+      cursor: pointer;
+      transition: all 0.16s;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .pot-card.full-pass { border-color: var(--red-line); }
+    .pot-card:hover {
+      border-color: var(--blue-accent);
+      transform: translateY(-2px);
+      box-shadow: 0 4px 14px rgba(100, 181, 246, 0.14);
+    }
+    .pot-meta {
+      font-size: 0.77rem;
+      background: #F8FAFC;
+      border-radius: 8px;
+      padding: 7px 9px;
+      color: #334155;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .pot-summary { font-size: 0.8rem; color: var(--muted); }
+
+    /* Diagnostic Panel */
+    .search-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+    .input-wrap {
+      flex: 1 1 220px;
+      display: flex;
+      gap: 8px;
+    }
+    .budget-wrap {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 4px 10px;
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+    input[type="text"], input[type="number"] {
+      border: 1px solid #CBD5E1;
+      border-radius: 9px;
+      padding: 8px 12px;
+      font-size: 0.9rem;
+      color: var(--text);
+      outline: none;
+      background: var(--card);
+    }
+    input[type="text"] { flex: 1; }
+    .budget-wrap input[type="number"] {
+      width: 105px;
+      border: none;
+      padding: 4px;
+      font-weight: 700;
+      text-align: right;
+    }
+    input:focus { border-color: var(--blue-accent); }
+
+    .diag-header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      padding-bottom: 12px;
+      margin-bottom: 14px;
+      border-bottom: 1px solid var(--red-line);
+    }
+    .diag-title { font-size: 1.25rem; font-weight: 800; }
+    .diag-price { font-size: 1.35rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+
+    .ma-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    @media (max-width: 640px) { .ma-grid { grid-template-columns: 1fr; } }
+    .ma-box {
+      background: #F8FAFC;
+      border: 1px solid #E2E8F0;
+      border-radius: 10px;
+      padding: 10px 12px;
+    }
+    .ma-label { font-size: 0.75rem; color: var(--muted); }
+    .ma-val { font-size: 1.05rem; font-weight: 700; margin: 2px 0; }
+
+    /* 7D Range Bar */
+    .range-track {
+      position: relative;
+      height: 10px;
+      background: linear-gradient(90deg, var(--green-bg) 0%, var(--blue-bg) 100%);
+      border: 1px solid #CBD5E1;
+      border-radius: 999px;
+      margin: 12px 0 6px;
+    }
+    .range-marker {
+      position: absolute;
+      top: 50%;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: var(--blue-accent);
+      border: 2.5px solid #FFFFFF;
+      box-shadow: 0 0 0 1.5px var(--red-line);
+      transform: translate(-50%, -50%);
+    }
+    .range-labels {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+
+    /* Foreign Mini Bar Chart */
+    .flow-bars {
+      display: flex;
+      align-items: flex-end;
+      gap: 6px;
+      height: 64px;
+      margin-top: 10px;
+      padding-top: 8px;
+      border-top: 1px dashed #E2E8F0;
+    }
+    .flow-col {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-end;
+      height: 100%;
+    }
+    .flow-bar {
+      width: 100%;
+      max-width: 24px;
+      border-radius: 4px 4px 0 0;
+      min-height: 4px;
+    }
+    .flow-date {
+      font-size: 0.65rem;
+      color: var(--muted);
+      margin-top: 3px;
+    }
+
+    .strategy-box {
+      border-radius: 12px;
+      padding: 13px 15px;
+      border: 1px solid var(--border);
+    }
+    .strategy-short { background: var(--blue-bg); border-color: #BBDEFB; }
+    .strategy-long { background: var(--green-bg); border-color: #C8E6C9; }
+    .strategy-num { font-size: 1.05rem; font-weight: 800; color: var(--text); margin: 4px 0; }
+
+    .risk-list { padding-left: 18px; margin-top: 8px; font-size: 0.86rem; color: #7F1D1D; }
+    .risk-list li { margin-bottom: 5px; }
+
+    .loading-text {
+      color: var(--muted);
+      font-size: 0.86rem;
+      padding: 16px;
+      text-align: center;
+    }
+
+    footer {
+      text-align: center;
+      font-size: 0.75rem;
+      color: #94A3B8;
+      margin-top: 28px;
+      padding-top: 14px;
+      border-top: 1px solid #E2E8F0;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <!-- Header -->
+    <header class="topbar">
+      <div class="brand">
+        <h1>台股與台積電生態系觀察儀表板</h1>
+        <div class="sub">Taiwan Stock &amp; TSMC Ecosystem Live Radar</div>
+      </div>
+      <div class="top-actions">
+        <span id="apiStatusPill" class="status-pill">
+          <span class="status-dot"></span>
+          <span id="apiStatusText">連線中 / Connecting...</span>
+        </span>
+        <span id="updatedAt" class="time-label">更新時間：--</span>
+        <button class="btn" id="refreshBtn" onclick="refreshAll(true)">↻ 重新整理 / Refresh</button>
+      </div>
+    </header>
+
+    <!-- Fallback Notice -->
+    <div id="fallbackBanner" class="fallback-banner">
+      <span>目前無法連上即時後端（可能尚未部署或 Render 正在喚醒中），已自動切換為「示範資料 / Mock Data」供預覽。</span>
+      <button class="btn" onclick="refreshAll(true)">重新嘗試連線</button>
+    </div>
+
+    <!-- Module 1: Overview & TXF -->
+    <section class="section">
+      <div class="section-head">
+        <div class="section-title"><span class="accent-bar"></span>大盤與台指期即時總覽 <span class="en-tag">/ Market Overview &amp; TXF Live</span></div>
+      </div>
+      <div class="grid-3">
+        <div class="card card-blue">
+          <div class="mini-title">美股即時狀況 <span class="en-tag">US Market</span></div>
+          <div id="usMarketList"><div class="loading-text">載入美股報價中...</div></div>
+        </div>
+        <div class="card card-green">
+          <div class="mini-title">台股即時狀況 <span class="en-tag">TW Market</span></div>
+          <div id="twMarketList"><div class="loading-text">載入台股指數中...</div></div>
+        </div>
+        <div class="card" style="border-color: var(--red-line);">
+          <div class="mini-title">目前台指期即時狀況 <span class="en-tag">TXF Live</span></div>
+          <div id="txfCard"><div class="loading-text">載入台指期與外資未平倉...</div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Module 2: TSMC Ecosystem -->
+    <section class="section">
+      <div class="section-head">
+        <div class="section-title"><span class="accent-bar"></span>台積電與全球供應鏈及客群監控 <span class="en-tag">/ TSMC Ecosystem</span></div>
+        <span class="en-tag">點擊任一台股卡片可直接載入下方深度診斷</span>
+      </div>
+      <div class="tabs" id="ecoTabs">
+        <button class="tab-btn active" data-tab="core">台積電核心 / TSMC Core</button>
+        <button class="tab-btn" data-tab="tw">台灣供應鏈 / TW Chain</button>
+        <button class="tab-btn" data-tab="us">美國廠供應鏈 / US Fab</button>
+        <button class="tab-btn" data-tab="clients">大客戶與客群分析 / Clients</button>
+      </div>
+      <div id="ecoContent"><div class="loading-text">載入台積電生態系資料中...</div></div>
+    </section>
+
+    <!-- Module 3: Potential Stocks Radar -->
+    <section class="section">
+      <div class="section-head">
+        <div class="section-title"><span class="accent-bar"></span>台股潛力股雷達 <span class="en-tag">/ Taiwan Potential Stocks</span></div>
+        <span class="en-tag">均線多頭排列 × 外資連買 × 量能放大</span>
+      </div>
+      <div class="filter-bar">
+        <div class="chip-group" id="themeChips">
+          <button class="chip active" data-theme="ALL">全部題材</button>
+          <button class="chip" data-theme="CoWoS">CoWoS 設備</button>
+          <button class="chip" data-theme="AI 伺服器">AI 伺服器</button>
+          <button class="chip" data-theme="AI 散熱">AI 散熱</button>
+          <button class="chip" data-theme="矽光子">矽光子</button>
+          <button class="chip" data-theme="廠務">廠務工程</button>
+          <button class="chip" data-theme="晶圓代工">晶圓代工</button>
+        </div>
+        <label class="toggle-label">
+          <input type="checkbox" id="strictToggle" />
+          嚴格模式（三大條件全達標）
+        </label>
+      </div>
+      <div id="potentialGrid" class="grid-3"><div class="loading-text">掃描台股潛力標的與外資籌碼中...</div></div>
+    </section>
+
+    <!-- Module 4: Stock Search & Diagnostic Panel -->
+    <section class="section" id="diagnosticSection">
+      <div class="section-head">
+        <div class="section-title"><span class="accent-bar"></span>個股搜尋與智能診斷面板 <span class="en-tag">/ Stock Search &amp; Diagnostic</span></div>
+      </div>
+      <div class="card">
+        <div class="search-bar">
+          <div class="input-wrap">
+            <input type="text" id="stockInput" placeholder="輸入台股代號或名稱，例如 2330、2303、8150、弘塑..." value="2330" />
+            <button class="btn btn-primary" onclick="searchStock()">搜尋診斷</button>
+          </div>
+          <div class="budget-wrap">
+            <span>預計預算 NT$</span>
+            <input type="number" id="budgetInput" value="100000" min="1000" step="10000" />
+          </div>
+        </div>
+        <div class="chip-group" style="margin-bottom: 16px;">
+          <span class="en-tag" style="align-self:center;">快速切換：</span>
+          <button class="chip" onclick="quickPick('2330')">2330 台積電</button>
+          <button class="chip" onclick="quickPick('2317')">2317 鴻海</button>
+          <button class="chip" onclick="quickPick('2454')">2454 聯發科</button>
+          <button class="chip" onclick="quickPick('2303')">2303 聯電</button>
+          <button class="chip" onclick="quickPick('8150')">8150 南茂</button>
+          <button class="chip" onclick="quickPick('3131')">3131 弘塑</button>
+          <button class="chip" onclick="quickPick('2449')">2449 京元電</button>
+        </div>
+
+        <div id="diagBody">
+          <div class="loading-text">正在載入個股技術面與外資籌碼診斷...</div>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      本頁面之報價、均線點位、進場金額配置與風險評估僅供市場資訊觀察與研究參考，不構成任何投資買賣建議；投資交易請審慎評估自身風險。
+    </footer>
+  </div>
+
+  <script>
+    // 同源部署直接留空；若單獨打開本機 HTML 欲連到遠端 Render，可改填 "https://你的服務.onrender.com"
+    const API_BASE = "";
+
+    let state = {
+      isLive: false,
+      activeTab: "core",
+      activeTheme: "ALL",
+      strictMode: false,
+      ecosystem: null,
+      potential: null,
+      currentStock: "2330"
+    };
+
+    // ==========================================
+    // 離線／喚醒期間自動降級之示範資料 (Mock Fallback)
+    // ==========================================
+    const MOCK = {
+      overview: {
+        updated_at: "示範模式 (Mock)",
+        us_market: [
+          { name: "道瓊工業", en: "DJI", price: 43820.5, change: 185.2, change_pct: 0.42 },
+          { name: "那斯達克", en: "NASDAQ", price: 19650.8, change: 210.4, change_pct: 1.08 },
+          { name: "標普 500", en: "S&P 500", price: 6045.3, change: 38.6, change_pct: 0.64 },
+          { name: "費城半導體", en: "SOX", price: 5180.2, change: 96.8, change_pct: 1.90 }
+        ],
+        tw_market: [
+          { name: "台灣加權指數", en: "TAIEX", price: 23180.4, change: 168.5, change_pct: 0.73 },
+          { name: "櫃買指數", en: "OTC", price: 262.15, change: 2.45, change_pct: 0.94 }
+        ],
+        txf: {
+          contract: "TX (台指期近月)",
+          close: 23215.0,
+          change: 182.0,
+          change_pct: 0.79,
+          spread: 34.6,
+          foreign_net_oi: -32450,
+          date: "示範日"
+        }
+      },
+      ecosystem: {
+        tsmc_core: {
+          tw_2330: { price: 1085.0, change: 15.0, change_pct: 1.40 },
+          us_adr: { price: 201.4, change: 3.8, change_pct: 1.92 },
+          usd_twd: 32.45,
+          adr_premium_pct: 20.46
+        },
+        tw_supply_chain: [
+          { name: "弘塑", code: "3131", role: "CoWoS 濕製程設備", is_tw: true, price: 1560, change: 35, change_pct: 2.29 },
+          { name: "辛耘", code: "3583", role: "CoWoS 設備／再生晶圓", is_tw: true, price: 428.5, change: 8.5, change_pct: 2.02 },
+          { name: "萬潤", code: "6187", role: "CoWoS 點膠貼合設備", is_tw: true, price: 412.0, change: -3.5, change_pct: -0.84 },
+          { name: "家登", code: "3680", role: "EUV 光罩盒耗材", is_tw: true, price: 518.0, change: 9.0, change_pct: 1.77 },
+          { name: "漢唐", code: "2404", role: "無塵室與廠務工程", is_tw: true, price: 446.0, change: 6.5, change_pct: 1.48 },
+          { name: "崇越", code: "5434", role: "光阻液與矽晶圓材料", is_tw: true, price: 298.5, change: 2.0, change_pct: 0.67 }
+        ],
+        us_fab_supply_chain: [
+          { name: "漢唐", code: "2404", role: "亞利桑那廠無塵室主力", is_tw: true, price: 446.0, change: 6.5, change_pct: 1.48 },
+          { name: "帆宣", code: "6196", role: "廠務系統與氣體管路", is_tw: true, price: 162.5, change: 2.5, change_pct: 1.56 },
+          { name: "亞翔", code: "6139", role: "潔淨室機電統包", is_tw: true, price: 254.0, change: 4.0, change_pct: 1.60 },
+          { name: "ASML", code: "ASML", role: "EUV 曝光機關鍵設備", is_tw: false, price: 718.5, change: 11.2, change_pct: 1.58 },
+          { name: "Applied Materials", code: "AMAT", role: "美系半導體製程設備", is_tw: false, price: 179.4, change: 3.1, change_pct: 1.76 },
+          { name: "Linde", code: "LIN", role: "美國廠工業特用氣體", is_tw: false, price: 448.2, change: 1.8, change_pct: 0.40 }
+        ],
+        key_clients: [
+          { name: "NVIDIA", code: "NVDA", role: "AI GPU 核心大客戶", is_tw: false, price: 141.2, change: 3.4, change_pct: 2.47 },
+          { name: "Apple", code: "AAPL", role: "3nm／2nm 首發最大客戶", is_tw: false, price: 242.8, change: 1.6, change_pct: 0.66 },
+          { name: "AMD", code: "AMD", role: "AI 加速器與伺服器 CPU", is_tw: false, price: 138.6, change: 2.1, change_pct: 1.54 },
+          { name: "Broadcom", code: "AVGO", role: "客製化 AI ASIC 與網通", is_tw: false, price: 186.4, change: 5.2, change_pct: 2.87 },
+          { name: "Qualcomm", code: "QCOM", role: "旗艦手機與車用 SoC", is_tw: false, price: 164.5, change: -0.9, change_pct: -0.54 },
+          { name: "聯發科", code: "2454", role: "天璣旗艦晶片／AI ASIC", is_tw: true, price: 1385.0, change: 25.0, change_pct: 1.84 }
+        ],
+        client_insights: [
+          "AI 算力雙引擎（NVIDIA、Broadcom）動能強勁，持續推動台積電 CoWoS 先進封裝擴產，直接受惠弘塑、辛耘、萬潤與測試鏈京元電子。",
+          "Apple 3nm／2nm 旗艦晶片拉貨平穩，支撐高階光罩盒與特化耗材（家登、崇越）基本面能見度。",
+          "亞利桑那州新廠量產推進，海外廠務工程（漢唐、帆宣、亞翔）持續貢獻毛利與訂單認列。"
+        ]
+      },
+      potential: {
+        stocks: [
+          {
+            code: "2449", name: "京元電子", theme: "AI 測試", price: 132.5, change: 4.5, change_pct: 3.52,
+            score: 95, passed_all_criteria: true,
+            signals: ["均線多頭排列", "外資連買 4 日", "外資投信同買", "量能放大"],
+            summary: "站穩 5/20/60 日均線呈現多頭排列；外資連買 4 日且近 5 日買超 +9,840 張；成交量為前 5 日均量 1.58 倍。",
+            metrics: { ma20: 124.8, bias20_pct: 6.17, vol_lots: 38200, vol_ratio: 1.58, foreign_consecutive_days: 4, foreign_5d_lots: 9840 }
+          },
+          {
+            code: "3131", name: "弘塑", theme: "CoWoS 設備", price: 1560.0, change: 35.0, change_pct: 2.29,
+            score: 88, passed_all_criteria: true,
+            signals: ["均線多頭排列", "外資連買 3 日", "量能放大"],
+            summary: "CoWoS 濕製程交機高峰延續，均線多頭發散，外資連 3 日偏多加碼。",
+            metrics: { ma20: 1472.0, bias20_pct: 5.98, vol_lots: 1240, vol_ratio: 1.42, foreign_consecutive_days: 3, foreign_5d_lots: 420 }
+          },
+          {
+            code: "2317", name: "鴻海", theme: "AI 伺服器", price: 212.5, change: 4.0, change_pct: 1.92,
+            score: 82, passed_all_criteria: false,
+            signals: ["均線多頭排列", "外資連買 2 日"],
+            summary: "AI 機櫃出貨放大，股價站穩月季線之上，外資連續回補籌碼。",
+            metrics: { ma20: 204.2, bias20_pct: 4.06, vol_lots: 54100, vol_ratio: 1.24, foreign_consecutive_days: 2, foreign_5d_lots: 18600 }
+          }
+        ]
+      }
+    };
+
+    function buildMockStock(code, budget) {
+      const baseMap = {
+        "2330": { name: "台積電", price: 1085, chg: 15, pct: 1.4, ma20: 1052, ma60: 1018, ma240: 895, h7: 1095, l7: 1045, f5: 14200, f20: 28600, t5: 2350, streak: 3 },
+        "2317": { name: "鴻海", price: 212.5, chg: 4.0, pct: 1.92, ma20: 204.2, ma60: 198.5, ma240: 176.0, h7: 215, l7: 201, f5: 18600, f20: 31200, t5: 4200, streak: 2 },
+        "2303": { name: "聯電", price: 46.8, chg: 0.5, pct: 1.08, ma20: 45.6, ma60: 47.9, ma240: 50.4, h7: 47.5, l7: 44.9, f5: 8400, f20: -12500, t5: 1200, streak: 2 },
+        "8150": { name: "南茂", price: 37.2, chg: 0.45, pct: 1.22, ma20: 36.1, ma60: 37.8, ma240: 40.2, h7: 37.9, l7: 35.4, f5: 2150, f20: -3200, t5: 320, streak: 2 },
+        "3131": { name: "弘塑", price: 1560, chg: 35, pct: 2.29, ma20: 1472, ma60: 1390, ma240: 1180, h7: 1585, l7: 1460, f5: 420, f20: 890, t5: 140, streak: 3 }
+      };
+      const b = baseMap[code] || { name: code + " (示範)", price: 100, chg: 1.5, pct: 1.52, ma20: 96.5, ma60: 93.2, ma240: 88.0, h7: 103, l7: 95, f5: 1200, f20: 2600, t5: 300, streak: 2 };
+      const shortAmt = Math.round(budget * 0.35 / 100) * 100;
+      const longAmt = Math.round(budget * 0.65 / 100) * 100;
+      const trAmt = Math.round(longAmt / 3 / 100) * 100;
+      return {
+        code, name: b.name, price: b.price, change: b.chg, change_pct: b.pct,
+        moving_averages: {
+          ma20: { value: b.ma20, bias_pct: Number(((b.price - b.ma20) / b.ma20 * 100).toFixed(2)) },
+          ma60: { value: b.ma60, bias_pct: Number(((b.price - b.ma60) / b.ma60 * 100).toFixed(2)) },
+          ma240: { value: b.ma240, bias_pct: Number(((b.price - b.ma240) / b.ma240 * 100).toFixed(2)) }
+        },
+        range_7d: { high: b.h7, low: b.l7 },
+        foreign_flow: {
+          foreign_5d_lots: b.f5, foreign_20d_lots: b.f20, trust_5d_lots: b.t5,
+          consecutive_days: b.streak,
+          trend_label: b.streak >= 2 ? "外資偏多吸籌" : "籌碼震盪換手",
+          daily: [
+            { date: "D-4", foreign_lots: Math.round(b.f5 * 0.15) },
+            { date: "D-3", foreign_lots: Math.round(b.f5 * -0.1) },
+            { date: "D-2", foreign_lots: Math.round(b.f5 * 0.25) },
+            { date: "D-1", foreign_lots: Math.round(b.f5 * 0.3) },
+            { date: "今日", foreign_lots: Math.round(b.f5 * 0.4) }
+          ]
+        },
+        strategy: {
+          budget,
+          short_term: {
+            entry_range: `${(b.ma20 * 0.99).toFixed(1)} ~ ${(b.ma20 * 1.015).toFixed(1)}`,
+            suggested_amount: shortAmt,
+            est_shares: Math.floor(shortAmt / b.price),
+            stop_loss: (b.ma20 * 0.94).toFixed(1),
+            note: "回測月線或七日低點支撐不破再分批進場，跌破停損位嚴守紀律。"
+          },
+          long_term: {
+            entry_range: `${Math.min(b.ma60, b.ma240).toFixed(1)} ~ ${b.ma60.toFixed(1)}`,
+            suggested_amount: longAmt,
+            est_shares: Math.floor(longAmt / b.price),
+            tranches: `建議分 3 批建倉，每批約 NT$ ${trAmt.toLocaleString()}`
+          }
+        },
+        risk_assessment: {
+          level: b.price < b.ma60 ? "中度風險 / Medium" : "相對穩健 / Low",
+          warnings: b.price < b.ma60
+            ? [`股價位於季線（${b.ma60}）之下，中期生命線尚未收復，反彈留意解套賣壓。`, "目前顯示為離線示範資料，請部署後端取得當日即時報價。"]
+            : ["均線架構尚穩，操作仍須留意美股費半與台積電 ADR 隔夜波動。", "目前顯示為離線示範資料，連上 FastAPI 後端後即切換為真實數據。"]
+        }
+      };
+    }
+
+    // ==========================================
+    // 工具函式
+    // ==========================================
+    function fmtNum(v, digits = 2) {
+      if (v === null || v === undefined || Number.isNaN(Number(v))) return "--";
+      return Number(v).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+    }
+    function fmtInt(v) {
+      if (v === null || v === undefined || Number.isNaN(Number(v))) return "--";
+      return Number(v).toLocaleString("en-US");
+    }
+    function signClass(v) {
+      if (v > 0) return "up";
+      if (v < 0) return "down";
+      return "flat";
+    }
+    function fmtSigned(v, suffix = "") {
+      if (v === null || v === undefined) return "--";
+      const n = Number(v);
+      return `${n > 0 ? "+" : ""}${n.toFixed(2)}${suffix}`;
+    }
+
+    function setConnectionStatus(live, updatedText) {
+      state.isLive = live;
+      const pill = document.getElementById("apiStatusPill");
+      const text = document.getElementById("apiStatusText");
+      const banner = document.getElementById("fallbackBanner");
+      if (live) {
+        pill.classList.remove("mock");
+        text.textContent = "即時連線 / Live API";
+        banner.classList.remove("show");
+      } else {
+        pill.classList.add("mock");
+        text.textContent = "示範模式 / Mock Data";
+        banner.classList.add("show");
+      }
+      if (updatedText) {
+        document.getElementById("updatedAt").textContent = `更新時間：${updatedText}`;
+      }
+    }
+
+    async function fetchApi(path) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 25000);
+      try {
+        const res = await fetch(`${API_BASE}${path}`, { signal: ctrl.signal });
+        clearTimeout(timer);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return await res.json();
+      } catch (err) {
+        clearTimeout(timer);
+        throw err;
+      }
+    }
+
+    // ==========================================
+    // 模組渲染
+    // ==========================================
+    function renderOverview(data) {
+      const renderRows = (list) => list.map(item => `
+        <div class="idx-row">
+          <div>
+            <div class="idx-name">${item.name}</div>
+            <div class="idx-sub">${item.en || item.ticker}</div>
+          </div>
+          <div class="idx-val">
+            <div class="price-num">${fmtNum(item.price)}</div>
+            <div class="chg-num ${signClass(item.change)}">
+              ${item.change !== null ? `${item.change > 0 ? "+" : ""}${fmtNum(item.change)} (${fmtSigned(item.change_pct, "%")})` : "--"}
+            </div>
+          </div>
+        </div>
+      `).join("");
+
+      document.getElementById("usMarketList").innerHTML = renderRows(data.us_market || []);
+      document.getElementById("twMarketList").innerHTML = renderRows(data.tw_market || []);
+
+      const txf = data.txf || {};
+      const oi = txf.foreign_net_oi;
+      const oiTag = oi === null || oi === undefined ? "待更新" : (oi < -35000 ? "空單偏高・留意震盪" : oi > 0 ? "外資偏多布局" : "中性避險水位");
+      document.getElementById("txfCard").innerHTML = `
+        <div class="idx-row">
+          <div>
+            <div class="idx-name">${txf.contract || "台指期近月"}</div>
+            <div class="idx-sub">日期：${txf.date || "最新交易日"}</div>
+          </div>
+          <div class="idx-val">
+            <div class="price-num">${fmtNum(txf.close, 0)}</div>
+            <div class="chg-num ${signClass(txf.change)}">${fmtSigned(txf.change)} (${fmtSigned(txf.change_pct, "%")})</div>
+          </div>
+        </div>
+        <div class="idx-row">
+          <div class="idx-sub">現貨正逆價差 / Spread</div>
+          <div class="chg-num ${signClass(txf.spread)}">${txf.spread !== null && txf.spread !== undefined ? `${txf.spread > 0 ? "正價差 +" : "逆價差 "}${fmtNum(txf.spread)}` : "--"}</div>
+        </div>
+        <div class="idx-row">
+          <div class="idx-sub">外資期貨未平倉淨口數</div>
+          <div class="chg-num ${signClass(oi)}">${oi !== null && oi !== undefined ? `${oi > 0 ? "+" : ""}${fmtInt(oi)} 口` : "盤後更新"}</div>
+        </div>
+        <div style="margin-top:8px;text-align:right;">
+          <span class="badge ${oi < -35000 ? "badge-red" : "badge-blue"}">${oiTag}</span>
+        </div>
+      `;
+    }
+
+    function renderEcosystem() {
+      const eco = state.ecosystem;
+      if (!eco) return;
+      const container = document.getElementById("ecoContent");
+
+      if (state.activeTab === "core") {
+        const c = eco.tsmc_core || {};
+        const tw = c.tw_2330 || {};
+        const adr = c.us_adr || {};
+        container.innerHTML = `
+          <div class="grid-3">
+            <div class="eco-card clickable" onclick="quickPick('2330')">
+              <div class="eco-top">
+                <div><div class="idx-name">台積電 2330.TW</div><div class="idx-sub">現貨即時報價（點擊看診斷）</div></div>
+                <span class="badge badge-blue">核心權值</span>
+              </div>
+              <div class="diag-price ${signClass(tw.change)}">${fmtNum(tw.price)}</div>
+              <div class="chg-num ${signClass(tw.change)}">${fmtSigned(tw.change)} (${fmtSigned(tw.change_pct, "%")})</div>
+            </div>
+            <div class="eco-card">
+              <div class="eco-top">
+                <div><div class="idx-name">TSMC ADR (TSM)</div><div class="idx-sub">美股 ADR（1 ADR = 5 普通股）</div></div>
+                <span class="badge">美股風向</span>
+              </div>
+              <div class="diag-price ${signClass(adr.change)}">$${fmtNum(adr.price)}</div>
+              <div class="chg-num ${signClass(adr.change)}">${fmtSigned(adr.change)} (${fmtSigned(adr.change_pct, "%")})</div>
+            </div>
+            <div class="eco-card" style="border-color: var(--red-line);">
+              <div class="eco-top">
+                <div><div class="idx-name">ADR 折溢價率 / Premium</div><div class="idx-sub">參考匯率 USD/TWD ${fmtNum(c.usd_twd)}</div></div>
+                <span class="badge badge-red">連動指標</span>
+              </div>
+              <div class="diag-price ${signClass(c.adr_premium_pct)}">${fmtSigned(c.adr_premium_pct, "%")}</div>
+              <div class="idx-sub" style="margin-top:4px;">溢價擴大通常對台股開盤具正向牽引效果</div>
+            </div>
+          </div>
+        `;
+        return;
+      }
+
+      const listMap = {
+        tw: eco.tw_supply_chain || [],
+        us: eco.us_fab_supply_chain || [],
+        clients: eco.key_clients || []
+      };
+      const items = listMap[state.activeTab] || [];
+
+      const cards = items.map(it => `
+        <div class="eco-card ${it.is_tw ? "clickable" : ""}" ${it.is_tw ? `onclick="quickPick('${it.code}')"` : ""}>
+          <div class="eco-top">
+            <div>
+              <div class="idx-name">${it.name} <span class="en-tag">${it.code}</span></div>
+              <div class="idx-sub">${it.role}</div>
+            </div>
+            <span class="badge ${it.is_tw ? "badge-blue" : ""}">${it.is_tw ? "台股・可診斷" : "美股"}</span>
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:8px;">
+            <span class="price-num">${it.is_tw ? "" : "$"}${fmtNum(it.price)}</span>
+            <span class="chg-num ${signClass(it.change)}">${fmtSigned(it.change)} (${fmtSigned(it.change_pct, "%")})</span>
+          </div>
+        </div>
+      `).join("");
+
+      const insightBlock = state.activeTab === "clients" && eco.client_insights
+        ? `<div class="insight-box">
+             <strong>客群股市連動分析 / Key Clients Impact Analysis</strong>
+             <ul>${eco.client_insights.map(line => `<li>${line}</li>`).join("")}</ul>
+           </div>`
+        : "";
+
+      container.innerHTML = `<div class="grid-3">${cards}</div>${insightBlock}`;
+    }
+
+    function renderPotential(data) {
+      const grid = document.getElementById("potentialGrid");
+      let stocks = (data && data.stocks) ? data.stocks : [];
+
+      if (!state.isLive) {
+        if (state.activeTheme !== "ALL") {
+          stocks = stocks.filter(s => s.theme.toLowerCase().includes(state.activeTheme.toLowerCase()));
+        }
+        if (state.strictMode) {
+          stocks = stocks.filter(s => s.passed_all_criteria);
+        }
+      }
+
+      if (!stocks.length) {
+        grid.innerHTML = `<div class="card" style="grid-column:1/-1;text-align:center;color:var(--muted);">目前篩選條件下無符合標的，可嘗試關閉「嚴格模式」或切換至「全部題材」。</div>`;
+        return;
+      }
+
+      grid.innerHTML = stocks.map(s => {
+        const m = s.metrics || {};
+        return `
+          <div class="pot-card ${s.passed_all_criteria ? "full-pass" : ""}" onclick="quickPick('${s.code}')">
+            <div>
+              <div class="eco-top">
+                <div>
+                  <div class="idx-name">${s.code} ${s.name}</div>
+                  <div class="idx-sub">${s.theme}</div>
+                </div>
+                <div class="idx-val">
+                  <div class="price-num ${signClass(s.change)}">${fmtNum(s.price)}</div>
+                  <div class="chg-num ${signClass(s.change)}">${fmtSigned(s.change_pct, "%")}</div>
+                </div>
+              </div>
+              <div style="display:flex;flex-wrap:wrap;gap:5px;margin:8px 0;">
+                <span class="badge ${s.passed_all_criteria ? "badge-red" : "badge-blue"}">
+                  ${s.passed_all_criteria ? "★ 三大條件全達標" : `綜合評分 ${s.score}`}
+                </span>
+                ${(s.signals || []).map(sig => `<span class="badge">${sig}</span>`).join("")}
+              </div>
+              <div class="pot-meta">
+                <span>月線 <b>${fmtNum(m.ma20)}</b></span>
+                <span>量比 <b>${m.vol_ratio || "--"}x</b></span>
+                <span>外資5日 <b class="${signClass(m.foreign_5d_lots)}">${m.foreign_5d_lots > 0 ? "+" : ""}${fmtInt(m.foreign_5d_lots)}張</b></span>
+              </div>
+            </div>
+            <div class="pot-summary">${s.summary || ""}</div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function renderDiagnostic(d) {
+      const body = document.getElementById("diagBody");
+      const ma = d.moving_averages || {};
+      const r7 = d.range_7d || {};
+      const fl = d.foreign_flow || {};
+      const st = d.strategy || {};
+      const sh = st.short_term || {};
+      const lg = st.long_term || {};
+      const rk = d.risk_assessment || {};
+
+      // 計算 7 日區間百分比位置
+      let posPct = 50;
+      if (r7.high && r7.low && r7.high > r7.low && d.price) {
+        posPct = Math.max(0, Math.min(100, ((d.price - r7.low) / (r7.high - r7.low)) * 100));
+      }
+
+      // 外資近 10 日迷你長條圖
+      const daily = fl.daily || [];
+      const maxAbs = Math.max(1, ...daily.map(x => Math.abs(x.foreign_lots || 0)));
+      const barsHtml = daily.length
+        ? `<div class="flow-bars">
+            ${daily.map(x => {
+              const h = Math.max(8, Math.round(Math.abs(x.foreign_lots) / maxAbs * 44));
+              const col = x.foreign_lots >= 0 ? "#EF9A9A" : "#81C784";
+              return `<div class="flow-col" title="${x.date}: ${x.foreign_lots > 0 ? "+" : ""}${x.foreign_lots} 張">
+                <div class="flow-bar" style="height:${h}px;background:${col};"></div>
+                <div class="flow-date">${x.date}</div>
+              </div>`;
+            }).join("")}
+          </div>`
+        : "";
+
+      const renderMaCard = (title, obj) => {
+        const val = obj ? obj.value : null;
+        const bias = obj ? obj.bias_pct : null;
+        const status = bias === null ? "資料不足" : (bias >= 0 ? `站上均線 (${fmtSigned(bias, "%")})` : `跌破均線 (${fmtSigned(bias, "%")})`);
+        return `
+          <div class="ma-box">
+            <div class="ma-label">${title}</div>
+            <div class="ma-val">${fmtNum(val)}</div>
+            <div class="chg-num ${signClass(bias)}">${status}</div>
+          </div>
+        `;
+      };
+
+      const riskBadgeCls = (rk.level || "").includes("高") ? "badge-red" : ((rk.level || "").includes("中") ? "badge-blue" : "");
+
+      body.innerHTML = `
+        <div class="diag-header">
+          <div>
+            <div class="diag-title">${d.code} ${d.name}</div>
+            <div class="idx-sub">成交量：${fmtInt(d.vol_lots)} 張 ｜ 量比：${d.vol_ratio || "--"}x</div>
+          </div>
+          <div style="text-align:right;">
+            <div class="diag-price ${signClass(d.change)}">${fmtNum(d.price)}</div>
+            <div class="chg-num ${signClass(d.change)}">${fmtSigned(d.change)} (${fmtSigned(d.change_pct, "%")})</div>
+          </div>
+        </div>
+
+        <div class="mini-title">關鍵均線點位 <span class="en-tag">Moving Averages</span></div>
+        <div class="ma-grid">
+          ${renderMaCard("近月線 / 20MA", ma.ma20)}
+          ${renderMaCard("季線 / 60MA", ma.ma60)}
+          ${renderMaCard("年線 / 240MA", ma.ma240)}
+        </div>
+
+        <div class="grid-2" style="margin-bottom:14px;">
+          <div class="card" style="box-shadow:none;">
+            <div class="mini-title">近期七日價格區間 <span class="en-tag">7-Day Range</span></div>
+            <div class="range-track">
+              <div class="range-marker" style="left:${posPct.toFixed(1)}%;"></div>
+            </div>
+            <div class="range-labels">
+              <span>7日低點 <b>${fmtNum(r7.low)}</b></span>
+              <span>目前位階 <b>${posPct.toFixed(0)}%</b></span>
+              <span>7日高點 <b>${fmtNum(r7.high)}</b></span>
+            </div>
+          </div>
+
+          <div class="card" style="box-shadow:none;">
+            <div class="mini-title">
+              外資買賣狀況 <span class="badge ${fl.consecutive_days < 0 ? "badge-red" : ""}">${fl.trend_label || "籌碼追蹤"}</span>
+            </div>
+            <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;font-size:0.84rem;">
+              <span>近 5 日：<b class="${signClass(fl.foreign_5d_lots)}">${fl.foreign_5d_lots > 0 ? "+" : ""}${fmtInt(fl.foreign_5d_lots)} 張</b></span>
+              <span>近 20 日：<b class="${signClass(fl.foreign_20d_lots)}">${fl.foreign_20d_lots > 0 ? "+" : ""}${fmtInt(fl.foreign_20d_lots)} 張</b></span>
+              <span>連續天數：<b>${fl.consecutive_days > 0 ? `連買 ${fl.consecutive_days} 日` : fl.consecutive_days < 0 ? `連賣 ${Math.abs(fl.consecutive_days)} 日` : "持平"}</b></span>
+            </div>
+            ${barsHtml}
+          </div>
+        </div>
+
+        <div class="grid-2" style="margin-bottom:14px;">
+          <div class="strategy-box strategy-short">
+            <div class="mini-title">短線購入參考 <span class="en-tag">Short-Term (預算 35%)</span></div>
+            <div class="strategy-num">建議投入：NT$ ${fmtInt(sh.suggested_amount)} <span class="en-tag">(約 ${fmtInt(sh.est_shares)} 股)</span></div>
+            <div style="font-size:0.84rem;margin-bottom:4px;">參考切入區間：<b>${sh.entry_range || "--"}</b> ｜ 停損參考：<b class="up">${sh.stop_loss || "--"}</b></div>
+            <div class="idx-sub">${sh.note || ""}</div>
+          </div>
+          <div class="strategy-box strategy-long">
+            <div class="mini-title">長線分批參考 <span class="en-tag">Long-Term (預算 65%)</span></div>
+            <div class="strategy-num">建議總額：NT$ ${fmtInt(lg.suggested_amount)} <span class="en-tag">(約 ${fmtInt(lg.est_shares)} 股)</span></div>
+            <div style="font-size:0.84rem;margin-bottom:4px;">長線布局區間：<b>${lg.entry_range || "--"}</b></div>
+            <div class="idx-sub">${lg.tranches || ""}</div>
+          </div>
+        </div>
+
+        <div class="card-risk">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <strong style="color:#991B1B;font-size:0.92rem;">⚠ 危險建議與風險評估 / Risk Assessment</strong>
+            <span class="badge ${riskBadgeCls}">${rk.level || "評估中"}</span>
+          </div>
+          <ul class="risk-list">
+            ${(rk.warnings || []).map(w => `<li>${w}</li>`).join("")}
+          </ul>
+        </div>
+      `;
+    }
+
+    // ==========================================
+    // 資料載入控制流程
+    // ==========================================
+    async function loadPotential(force = false) {
+      const grid = document.getElementById("potentialGrid");
+      grid.innerHTML = `<div class="loading-text">掃描潛力股與外資籌碼中...</div>`;
+      const params = new URLSearchParams({
+        limit: "6",
+        strict: String(state.strictMode),
+        force_refresh: String(force)
+      });
+      if (state.activeTheme !== "ALL") params.set("theme", state.activeTheme);
+
+      try {
+        const data = await fetchApi(`/api/potential?${params.toString()}`);
+        state.potential = data;
+        renderPotential(data);
+      } catch (err) {
+        state.potential = MOCK.potential;
+        renderPotential(MOCK.potential);
+      }
+    }
+
+    async function searchStock() {
+      const raw = document.getElementById("stockInput").value.trim() || "2330";
+      const budget = Math.max(1000, parseInt(document.getElementById("budgetInput").value, 10) || 100000);
+      state.currentStock = raw;
+      const body = document.getElementById("diagBody");
+      body.innerHTML = `<div class="loading-text">正在抓取「${raw}」歷史均線與外資籌碼...</div>`;
+
+      try {
+        const data = await fetchApi(`/api/stock/${encodeURIComponent(raw)}?budget=${budget}`);
+        setConnectionStatus(true, data.updated_at);
+        renderDiagnostic(data);
+      } catch (err) {
+        if (state.isLive && String(err.message).includes("404")) {
+          body.innerHTML = `<div class="card-risk">找不到「${raw}」的台股資料，請確認輸入正確的 4 碼台股代號（例如 2330、2317、3131）。</div>`;
+        } else {
+          renderDiagnostic(buildMockStock(raw, budget));
+        }
+      }
+    }
+
+    function quickPick(code) {
+      document.getElementById("stockInput").value = code;
+      searchStock();
+      document.getElementById("diagnosticSection").scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+
+    async function refreshAll(force = false) {
+      const btn = document.getElementById("refreshBtn");
+      btn.disabled = true;
+      btn.textContent = "更新中...";
+
+      const qs = force ? "?force_refresh=true" : "";
+      let liveOk = false;
+
+      try {
+        const [ov, eco] = await Promise.all([
+          fetchApi(`/api/overview${qs}`),
+          fetchApi(`/api/ecosystem${qs}`)
+        ]);
+        liveOk = true;
+        setConnectionStatus(true, ov.updated_at);
+        renderOverview(ov);
+        state.ecosystem = eco;
+        renderEcosystem();
+      } catch (err) {
+        setConnectionStatus(false, "示範模式");
+        renderOverview(MOCK.overview);
+        state.ecosystem = MOCK.ecosystem;
+        renderEcosystem();
+      }
+
+      await Promise.all([loadPotential(force), searchStock()]);
+      if (liveOk) setConnectionStatus(true, new Date().toLocaleTimeString("zh-TW", { hour12: false }));
+      btn.disabled = false;
+      btn.textContent = "↻ 重新整理 / Refresh";
+    }
+
+    // 事件綁定
+    document.querySelectorAll("#ecoTabs .tab-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("#ecoTabs .tab-btn").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        state.activeTab = btn.dataset.tab;
+        renderEcosystem();
+      });
+    });
+
+    document.querySelectorAll("#themeChips .chip").forEach(chip => {
+      chip.addEventListener("click", () => {
+        document.querySelectorAll("#themeChips .chip").forEach(c => c.classList.remove("active"));
+        chip.classList.add("active");
+        state.activeTheme = chip.dataset.theme;
+        loadPotential(false);
+      });
+    });
+
+    document.getElementById("strictToggle").addEventListener("change", (e) => {
+      state.strictMode = e.target.checked;
+      loadPotential(false);
+    });
+
+    document.getElementById("stockInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") searchStock();
+    });
+
+    document.getElementById("budgetInput").addEventListener("change", () => searchStock());
+
+    // 啟動初始化
+    refreshAll(false);
+  </script>
+</body>
+</html>
